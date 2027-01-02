@@ -701,7 +701,7 @@ class _PeerRegistration:
     ipc_sock: Optional[str] = None
     ipc_phy_devs: dict[int, int] = field(default_factory=dict)
     host_roce_ips: frozenset[str] = field(default_factory=frozenset)
-    ipc_views: dict[int, torch.Tensor] = field(default_factory=dict)
+    ipc_views: dict[tuple[int, int], torch.Tensor] = field(default_factory=dict)
 
 
 @dataclass(eq=False)
@@ -1376,11 +1376,12 @@ class HixlEngine(P2PEngine):
         registration: _PeerRegistration,
     ) -> Optional[torch.Tensor]:
         peer = region.peer
+        cache_key = (region.addr, region.nbytes)
         with self._peer_lock(peer):
             with self._state_lock:
                 if self._known_peers.get(peer) is not registration or self._closed:
                     raise RuntimeError(f"HIXL: registration for peer {peer} changed; obtain a fresh remote region")
-                cached = registration.ipc_views.get(region.addr)
+                cached = registration.ipc_views.get(cache_key)
                 if cached is not None:
                     return cached
             assert registration.ipc_sock is not None
@@ -1411,7 +1412,7 @@ class HixlEngine(P2PEngine):
                     torch.npu.set_device(prev_dev)
             with self._state_lock:
                 if self._known_peers.get(peer) is registration and not self._closed:
-                    registration.ipc_views[region.addr] = view
+                    registration.ipc_views[cache_key] = view
                     if local_phy == remote_phy:
                         logger.info(
                             "HIXL: cached same-physical-NPU (phy=%d) IPC view for peer %s addr=%#x (%d bytes)",
@@ -1533,7 +1534,7 @@ class HixlEngine(P2PEngine):
             return None
 
         with self._state_lock:
-            cached = registration.ipc_views.get(region.addr)
+            cached = registration.ipc_views.get((region.addr, region.nbytes))
             if cached is not None:
                 return cached
 
